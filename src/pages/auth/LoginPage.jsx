@@ -4,6 +4,7 @@ import { useDispatch } from "react-redux";
 import { loginSuccess } from "../../redux/slices/authSlice";
 import { Eye, EyeOff, Lock, User, ArrowRight } from "lucide-react";
 import apiClient from "../../services/axios";
+import { getHomePath } from "../../routes/routeConfig";
 
 export default function LoginPage() {
   const [form,setForm]=useState({email:"",password:""});
@@ -79,9 +80,11 @@ export default function LoginPage() {
             avatar: null
           }
         }));
-        // Super Admins land in the platform control plane; everyone else in the
-        // school dashboard.
-        navigate(user.role === "SUPER_ADMIN" ? "/super-admin/dashboard" : "/dashboard");
+        // Super Admins land in the platform control plane; everyone else on the
+        // first page they may open: the dashboard for admins,
+        // otherwise the first module their role/designation grants (a staff
+        // member without the "Home" privilege would get 403 on /dashboard).
+        navigate(getHomePath({ role: user.role, permissions: user.permissions ?? null }), { replace: true });
       } else {
         setError(response.data.error || "Login failed");
       }

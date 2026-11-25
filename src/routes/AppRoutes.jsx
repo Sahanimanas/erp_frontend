@@ -10,7 +10,7 @@ import { AuthLayout }  from "../layouts/AuthLayout";
 import ProtectedRoute  from "./ProtectedRoute";
 import RoleRoute       from "./RoleRoute";
 import PageLoader      from "../components/loaders/PageLoader";
-import { routeConfig, authRoutes, newRoutes, moreRoutes, settingsRoutes } from "./routeConfig";
+import { routeConfig, authRoutes, newRoutes, moreRoutes, settingsRoutes, getHomePath } from "./routeConfig";
 
 import NotFoundPage  from "../pages/auth/NotFoundPage";
 import ForbiddenPage from "../pages/auth/ForbiddenPage";
@@ -117,8 +117,7 @@ function RootRoute() {
       </Suspense>
     );
   }
-  const home = user?.role === "SUPER_ADMIN" ? "/super-admin/dashboard" : "/dashboard";
-  return <Navigate to={home} replace />;
+  return <Navigate to={getHomePath(user)} replace />;
 }
 
 export default function AppRoutes() {

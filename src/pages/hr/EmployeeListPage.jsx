@@ -7,12 +7,11 @@ import { usePageTitle } from "../../hooks";
 import {
   PageHeader, Card, DataTable, Badge, Button,
   SearchInput, Select, Pagination, Modal,
-  Input, Avatar, DateRangeFilter, ExportButton,
+  Avatar, DateRangeFilter, ExportButton,
 } from "../../components/ui";
-import { Users, Plus, Eye, Edit2, Trash2, Filter, Upload, Camera, X } from "lucide-react";
+import { Users, Plus, Eye, Edit2, Trash2, Filter, Upload } from "lucide-react";
 import apiClient from "../../services/axios";
 import { filterByDateRange } from "../../utils/exportExcel";
-import { uploadImageFile } from "../../services/upload";
 import toast from "react-hot-toast";
 import { toastApiError } from "../../utils/apiError";
 
@@ -38,7 +37,6 @@ export default function EmployeeListPage() {
   const [dateRange, setDateRange] = useState({ from: "", to: "" });
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [editRow, setEditRow] = useState(null);
   const [viewRow, setViewRow] = useState(null);
   const [deptOptions, setDeptOptions] = useState(DEPT_OPTIONS);
   const [desigOptions, setDesigOptions] = useState([{ value: "", label: "All Designations" }]);
@@ -103,26 +101,6 @@ export default function EmployeeListPage() {
 
     fetchMetadata();
   }, []);
-
-  const handleEditEmployee = async (formData) => {
-    try {
-      await apiClient.put(`/employees/${editRow.id}`, formData);
-      setEditRow(null);
-      // Refresh list
-      const params = new URLSearchParams({
-        page: String(page),
-        limit: String(PAGE_SIZE),
-        ...(search && { search }),
-      });
-      const response = await apiClient.get(`/employees?${params}`);
-      if (response.data.success) {
-        setEmployees(response.data.data || []);
-        setTotal(response.data.pagination?.total || 0);
-      }
-    } catch (err) {
-      toastApiError(err, "Failed to update employee");
-    }
-  };
 
   // Permanent: removes the employee, their login and their attendance, leave,
   // payslip and salary history. There is no undo.
@@ -238,7 +216,7 @@ This also removes their login and all attendance, leave, payslip and salary reco
         <button onClick={() => setViewRow(r)} className="p-1.5 rounded-md hover:bg-blue-50 text-blue-500">
           <Eye size={13} />
         </button>
-        <button onClick={() => setEditRow(r)} className="p-1.5 rounded-md hover:bg-amber-50 text-amber-500">
+        <button onClick={() => navigate(`/employee/edit/${r.id}`)} className="p-1.5 rounded-md hover:bg-amber-50 text-amber-500" aria-label="Edit employee" title="Edit">
           <Edit2 size={13} />
         </button>
         <button onClick={() => handleDelete(r.id)} className="p-1.5 rounded-md hover:bg-red-50 text-red-500">
@@ -247,184 +225,6 @@ This also removes their login and all attendance, leave, payslip and salary reco
       </div>
     },
   ];
-
-  function EmployeeForm({ onSubmit, onCancel, initialData = null }) {
-    const [form, setForm] = useState(
-      initialData
-        ? {
-            firstName: initialData.original?.user?.firstName || '',
-            lastName: initialData.original?.user?.lastName || '',
-            email: initialData.original?.user?.email || '',
-            phone: initialData.original?.user?.phone || '',
-            dateOfBirth: initialData.original?.dateOfBirth?.split('T')[0] || '',
-            gender: initialData.original?.gender || '',
-            departmentId: initialData.original?.departmentId || '',
-            designationId: initialData.original?.designationId || '',
-            dateOfJoining: initialData.original?.dateOfJoining?.split('T')[0] || '',
-            baseSalary: initialData.original?.baseSalary || '',
-            photo: initialData.original?.photo || '',
-          }
-        : {
-            firstName: '',
-            lastName: '',
-            email: '',
-            password: 'employee123',
-            phone: '',
-            dateOfBirth: '',
-            gender: '',
-            departmentId: '',
-            designationId: '',
-            dateOfJoining: '',
-            baseSalary: '',
-            photo: '',
-          }
-    );
-    const [submitLoading, setSubmitLoading] = useState(false);
-    const [uploadingPhoto, setUploadingPhoto] = useState(false);
-
-    const onPhoto = async (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (!file) return;
-      setUploadingPhoto(true);
-      try {
-        const url = await uploadImageFile(file, "employees");
-        setForm((f) => ({ ...f, photo: url }));
-      } catch (err) {
-        toastApiError(err, "Photo upload failed");
-      } finally {
-        setUploadingPhoto(false);
-      }
-    };
-
-    const handleSubmit = async (e) => {
-      e.preventDefault();
-      if (!form.firstName || !form.lastName || !form.email || !form.departmentId || !form.designationId) {
-        toast.error("Please fill all required fields");
-        return;
-      }
-      setSubmitLoading(true);
-      try {
-        await onSubmit(form);
-      } finally {
-        setSubmitLoading(false);
-      }
-    };
-
-    return (
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Profile photo */}
-        <div className="flex items-center gap-4">
-          <div className="relative w-20 h-24 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center shrink-0">
-            {form.photo ? (
-              <>
-                <img src={form.photo} alt="Employee" className="w-full h-full object-cover" />
-                <button type="button" onClick={() => setForm((f) => ({ ...f, photo: "" }))}
-                  className="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-white/90 text-slate-600 shadow hover:bg-white"><X size={11} /></button>
-              </>
-            ) : (
-              <div className="flex flex-col items-center gap-0.5 text-slate-400">
-                <Camera size={20} />
-                <span className="text-[9px]">{uploadingPhoto ? "Uploading…" : "No photo"}</span>
-              </div>
-            )}
-          </div>
-          <div>
-            <label className={`text-[12px] font-medium ${uploadingPhoto ? "text-slate-400 cursor-wait" : "text-indigo-600 hover:text-indigo-700 cursor-pointer"}`}>
-              {uploadingPhoto ? "Uploading…" : form.photo ? "Change photo" : "Upload photo"}
-              <input type="file" accept="image/*" onChange={onPhoto} disabled={uploadingPhoto} className="hidden" />
-            </label>
-            <p className="text-[10px] text-slate-400 mt-0.5">JPG/PNG · max 2MB (Cloudinary)</p>
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <Input
-            label="First Name *"
-            value={form.firstName}
-            onChange={e => setForm({ ...form, firstName: e.target.value })}
-            placeholder="Employee first name"
-          />
-          <Input
-            label="Last Name *"
-            value={form.lastName}
-            onChange={e => setForm({ ...form, lastName: e.target.value })}
-            placeholder="Employee last name"
-          />
-          <Input
-            label="Email *"
-            type="email"
-            value={form.email}
-            onChange={e => setForm({ ...form, email: e.target.value })}
-            placeholder="Email address"
-          />
-          {!initialData && (
-            <Input
-              label="Password *"
-              type="password"
-              value={form.password}
-              onChange={e => setForm({ ...form, password: e.target.value })}
-              placeholder="Login password"
-            />
-          )}
-          <Input
-            label="Phone"
-            value={form.phone}
-            onChange={e => setForm({ ...form, phone: e.target.value })}
-            placeholder="Contact number"
-          />
-          <Input
-            label="Date of Birth"
-            type="date"
-            value={form.dateOfBirth}
-            onChange={e => setForm({ ...form, dateOfBirth: e.target.value })}
-          />
-          <Select
-            label="Department *"
-            value={form.departmentId}
-            onChange={e => setForm({ ...form, departmentId: e.target.value })}
-            options={deptOptions.map(o => (o.value ? o : { ...o, label: "Select Department" }))}
-          />
-          <Select
-            label="Designation *"
-            value={form.designationId}
-            onChange={e => setForm({ ...form, designationId: e.target.value })}
-            options={desigOptions.map(o => (o.value ? o : { ...o, label: "Select Designation" }))}
-          />
-          <Select
-            label="Gender"
-            value={form.gender}
-            onChange={e => setForm({ ...form, gender: e.target.value })}
-            options={[
-              { value: "", label: "Select" },
-              { value: "MALE", label: "Male" },
-              { value: "FEMALE", label: "Female" },
-            ]}
-          />
-          <Input
-            label="Date of Joining"
-            type="date"
-            value={form.dateOfJoining}
-            onChange={e => setForm({ ...form, dateOfJoining: e.target.value })}
-          />
-          <Input
-            label="Base Salary"
-            type="number"
-            value={form.baseSalary}
-            onChange={e => setForm({ ...form, baseSalary: e.target.value })}
-            placeholder="Annual salary"
-          />
-        </div>
-        <div className="flex gap-2 pt-3">
-          <Button type="submit" disabled={submitLoading} className="flex-1">
-            {submitLoading ? "Saving..." : initialData ? "Update Employee" : "Add Employee"}
-          </Button>
-          <Button type="button" variant="secondary" className="flex-1" onClick={onCancel}>
-            Cancel
-          </Button>
-        </div>
-      </form>
-    );
-  }
 
   return (
     <div>
@@ -524,9 +324,6 @@ This also removes their login and all attendance, leave, payslip and salary reco
         )}
       </Modal>
 
-      <Modal open={!!editRow} onClose={() => setEditRow(null)} title="Edit Employee" size="lg">
-        {editRow && <EmployeeForm onSubmit={handleEditEmployee} onCancel={() => setEditRow(null)} initialData={editRow} />}
-      </Modal>
     </div>
   );
 }

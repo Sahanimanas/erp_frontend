@@ -346,6 +346,7 @@ export const routeConfig = [
     roles: ADMIN_ONLY,
     children: [
       { key: "emp-add",         label: "Add Employee",     path: "/employee/add",            icon: "UserPlus",     lazy: lazy("hr/AddEmployeePage"),        roles: ADMIN_ONLY },
+      { key: "emp-edit",        label: "Edit Employee",    path: "/employee/edit/:id",       icon: "UserCog",      lazy: lazy("hr/AddEmployeePage"),        roles: ADMIN_ONLY, hidden: true },
       { key: "emp-list",        label: "Employee Search",  path: "/employee/list",           icon: "Search",       lazy: lazy("hr/EmployeeListPage"),       roles: ADMIN_ONLY },
       { key: "emp-designation", label: "Designation",      path: "/employee/designation",    icon: "BadgeCheck",   lazy: lazy("hr/DesignationPage"),        roles: ADMIN_ONLY },
       { key: "emp-dept",        label: "Department",       path: "/employee/departments",    icon: "Building",     lazy: lazy("hr/DepartmentPage"),         roles: ADMIN_ONLY },
@@ -907,6 +908,68 @@ export const DESIGNATION_PRIVILEGES = [
       .map((section) => MODULE_PRIVILEGE[section.key])
   ),
 ];
+
+// ─── Sidebar order & landing page ──────────────────────────────────────────
+/**
+ * Explicit sidebar ordering: core school modules pinned right under Dashboard,
+ * generic/utility modules pushed to the bottom. Anything not listed keeps its
+ * routeConfig order, in between. Shared by the Sidebar and getHomePath so a
+ * user lands on the first item of the menu they actually see.
+ */
+export const SIDEBAR_HEAD_ORDER = ["dashboard", "student360", "admission", "students", "class-management", "employee", "leave", "salary", "fee-management", "payments", "attendance", "timetable", "exams", "result-management", "certificate", "parents", "library"];
+export const SIDEBAR_TAIL_ORDER = ["tasks", "house", "inventory", "license"];
+
+/** Top-level sections sorted into sidebar order (stable, non-mutating). */
+export function orderSections(items = routeConfig) {
+  const weightFor = (item, idx) => {
+    const head = SIDEBAR_HEAD_ORDER.indexOf(item.key);
+    if (head !== -1) return head;                        // top
+    const tail = SIDEBAR_TAIL_ORDER.indexOf(item.key);
+    if (tail !== -1) return 10000 + tail;                // bottom, in given order
+    return 1000 + idx;                                   // middle, original order
+  };
+  return items
+    .map((item, idx) => ({ item, w: weightFor(item, idx) }))
+    .sort((a, b) => a.w - b.w)
+    .map(({ item }) => item);
+}
+
+/** Where a user goes when they have no page they are allowed to open. */
+export const NO_ACCESS_PATH = "/403";
+
+/**
+ * The page a signed-in user should land on: the first page of their sidebar,
+ * after applying both their role and their designation privileges.
+ *
+ * Admin roles (and anyone whose designation grants "Home") still land on
+ * /dashboard, since Dashboard is first in the sidebar. A staff member whose
+ * designation doesn't include "Home" lands on the first page they may open
+ * instead of being bounced to the 403 page.
+ */
+export function getHomePath(user) {
+  if (!user) return "/login";
+  const role = user.role;
+  if (role === ROLES.SUPER_ADMIN) return "/super-admin/dashboard";
+  const permissions = user.permissions ?? null;
+
+  const roleAllows = (item) => !item.roles?.length || item.roles.includes(role);
+  // A param route (/x/:id) can't be landed on, and a standalone page brings its
+  // own layout; both are skipped.
+  const landable = (item) => item.lazy && !item.hidden && !item.standalone && !item.path.includes(":");
+
+  for (const section of orderSections(routeConfig)) {
+    if (section.hidden || !roleAllows(section)) continue;
+    if (!canAccessSection(section.key, permissions, role)) continue;
+    if (section.children?.length) {
+      const page = section.children.find((c) =>
+        landable(c) && roleAllows(c) && (!c.section || canAccessSection(c.section, permissions, role)));
+      if (page) return page.path;
+    } else if (landable(section)) {
+      return section.path;
+    }
+  }
+  return NO_ACCESS_PATH;
+}
 
 // ─── Auth routes (outside dashboard layout) ───────────────────────────────
 export const authRoutes = [

@@ -4,10 +4,10 @@
  * POST /employees
  */
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { usePageTitle } from "../../hooks";
 import { PageHeader, Card, Button, Input, Select, Textarea } from "../../components/ui";
-import { UserPlus, Plus, Trash2, Camera, X, FileDown, Eye, EyeOff } from "lucide-react";
+import { UserPlus, UserCog, Plus, Trash2, Camera, X, FileDown, Eye, EyeOff } from "lucide-react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/axios";
 import { uploadImageFile } from "../../services/upload";
@@ -15,7 +15,28 @@ import { printRecord } from "../../utils/printPdf";
 import CameraCapture from "../../components/CameraCapture";
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
-const GENDERS = [{ value: "", label: "Select" }, { value: "MALE", label: "Male" }, { value: "FEMALE", label: "Female" }, { value: "OTHER", label: "Other" }];
+const GENDERS = [{ value: "", label: "Select..." }, { value: "MALE", label: "Male" }, { value: "FEMALE", label: "Female" }, { value: "OTHER", label: "Other" }];
+const GENDER_LABEL = { MALE: "Male", FEMALE: "Female", OTHER: "Other" };
+
+// Format checks for the identity/bank fields. Every one is optional — a blank
+// value is always valid; only a filled-in value has to match.
+const AADHAAR_RE = /^\d{12}$/;
+const PAN_RE = /^[A-Z]{5}\d{4}[A-Z]$/;
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const BANK_ACCOUNT_RE = /^\d{9,18}$/;
+
+/** Field-level errors for the optional identity / bank / salary fields. */
+function validateOptional(form) {
+  const errs = {};
+  if (form.aadharNumber && !AADHAAR_RE.test(form.aadharNumber)) errs.aadharNumber = "Aadhaar must be 12 digits";
+  if (form.panNumber && !PAN_RE.test(form.panNumber)) errs.panNumber = "PAN must look like ABCDE1234F";
+  if (form.bankAccount && !BANK_ACCOUNT_RE.test(form.bankAccount)) errs.bankAccount = "Account number must be 9–18 digits";
+  if (form.ifscCode && !IFSC_RE.test(form.ifscCode)) errs.ifscCode = "IFSC must look like SBIN0001234";
+  if (form.baseSalary !== "" && !(Number(form.baseSalary) >= 0)) errs.baseSalary = "Enter a valid amount";
+  if (form.dateOfBirth && form.dateOfBirth > new Date().toISOString().slice(0, 10)) errs.dateOfBirth = "Date of birth can't be in the future";
+  return errs;
+}
+
 const ROLES = [
   { value: "TEACHER", label: "Teacher" },
   { value: "ACCOUNTANT", label: "Accountant" },
@@ -23,9 +44,45 @@ const ROLES = [
   { value: "SCHOOL_ADMIN", label: "Admin" },
 ];
 
+const EMPTY_EXPERIENCE = { employer: "", role: "", totalExperience: "" };
+const dateOnly = (v) => (v ? String(v).slice(0, 10) : "");
+
+/** GET /employees/:id record → this form's state (edit mode prefill). */
+function toFormState(emp) {
+  const first = emp.user?.firstName || "";
+  const last = emp.user?.lastName || "";
+  return {
+    // A one-word name is stored with lastName = firstName (see submit), so
+    // don't show it back as "Ravi Ravi".
+    name: (last && last !== first ? `${first} ${last}` : first).trim(),
+    email: emp.user?.email || "", phone: emp.user?.phone || "", password: "",
+    role: emp.user?.role || "TEACHER",
+    city: emp.city || "", address: emp.address || "", permanentAddress: emp.permanentAddress || "",
+    joiningDate: dateOnly(emp.dateOfJoining), employeeCode: emp.employeeCode || "",
+    departmentId: emp.departmentId || "", designationId: emp.designationId || "", reportingToId: emp.reportingToId || "",
+    fatherName: emp.fatherName || "", husbandName: emp.husbandName || "", bloodGroup: emp.bloodGroup || "",
+    rfidNumber: emp.rfidNumber || "", qualification: emp.qualification || "", photo: emp.photo || "",
+    gender: emp.gender || "", dateOfBirth: dateOnly(emp.dateOfBirth),
+    // Normalised the same way typing is, so older records saved with spaces
+    // or lower case still pass validation when the employee is re-saved.
+    aadharNumber: (emp.aadharNumber || "").replace(/\D/g, ""),
+    panNumber: (emp.panNumber || "").toUpperCase().replace(/[^A-Z0-9]/g, ""),
+    bankAccount: (emp.bankAccount || "").replace(/\D/g, ""),
+    ifscCode: (emp.ifscCode || "").toUpperCase().replace(/[^A-Z0-9]/g, ""),
+    baseSalary: emp.baseSalary != null ? String(emp.baseSalary) : "",
+  };
+}
+
+/**
+ * Add Employee at /employee/add; the same form edits an existing employee at
+ * /employee/edit/:id (prefilled, saved with PUT, password left unchanged).
+ */
 export default function AddEmployeePage() {
-  usePageTitle("Add Employee");
+  const { id: employeeId } = useParams();
+  const isEdit = Boolean(employeeId);
+  usePageTitle(isEdit ? "Edit Employee" : "Add Employee");
   const navigate = useNavigate();
+  const [loadingRecord, setLoadingRecord] = useState(isEdit);
 
   const [departments, setDepartments] = useState([]);
   const [designations, setDesignations] = useState([]);
@@ -35,8 +92,11 @@ export default function AddEmployeePage() {
     city: "", address: "", permanentAddress: "", joiningDate: "", employeeCode: "",
     departmentId: "", designationId: "", reportingToId: "",
     fatherName: "", husbandName: "", bloodGroup: "", rfidNumber: "", qualification: "", photo: "",
+    gender: "", dateOfBirth: "",
+    aadharNumber: "", panNumber: "", bankAccount: "", ifscCode: "", baseSalary: "",
   });
-  const [experiences, setExperiences] = useState([{ employer: "", role: "", totalExperience: "" }]);
+  const [experiences, setExperiences] = useState([{ ...EMPTY_EXPERIENCE }]);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [saving, setSaving] = useState(false);
@@ -59,7 +119,51 @@ export default function AddEmployeePage() {
     })();
   }, []);
 
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  // Edit mode: load the employee and prefill every field.
+  useEffect(() => {
+    if (!isEdit) return;
+    let cancelled = false;
+    setLoadingRecord(true);
+    (async () => {
+      try {
+        const res = await apiClient.get(`/employees/${employeeId}`);
+        if (cancelled) return;
+        if (!res.data.success) throw new Error(res.data.error || "Employee not found");
+        const emp = res.data.data;
+        setForm(toFormState(emp));
+        const exps = (emp.experiences || []).map((x) => ({
+          employer: x.employer || "", role: x.role || "", totalExperience: x.totalExperience || "",
+        }));
+        setExperiences(exps.length ? exps : [{ ...EMPTY_EXPERIENCE }]);
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err.response?.data?.error || err.message || "Could not load employee";
+        setError(msg);
+        toast.error(msg);
+      } finally {
+        if (!cancelled) setLoadingRecord(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isEdit, employeeId]);
+
+  // `clean` normalises the typed value (digits only, upper-case, …). A field
+  // that is showing an error is re-checked on every keystroke so the message
+  // disappears as soon as the value becomes valid.
+  const set = (k, clean = (v) => v) => (e) => {
+    const value = clean(e.target.value);
+    setForm((f) => ({ ...f, [k]: value }));
+    if (fieldErrors[k]) {
+      // Each rule reads only its own field, so the current form is enough.
+      const again = validateOptional({ ...form, [k]: value })[k];
+      setFieldErrors((errs) => {
+        const { [k]: _drop, ...rest } = errs;
+        return again ? { ...rest, [k]: again } : rest;
+      });
+    }
+  };
+  const digits = (v) => v.replace(/\D/g, "");
+  const upperAlnum = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
   // Upload a chosen/captured image File to Cloudinary and store its URL.
   const uploadPhoto = async (file) => {
@@ -86,15 +190,23 @@ export default function AddEmployeePage() {
   };
 
   const setExp = (i, k) => (e) => setExperiences((rows) => rows.map((r, idx) => idx === i ? { ...r, [k]: e.target.value } : r));
-  const addExp = () => setExperiences((r) => [...r, { employer: "", role: "", totalExperience: "" }]);
+  const addExp = () => setExperiences((r) => [...r, { ...EMPTY_EXPERIENCE }]);
   const removeExp = (i) => setExperiences((r) => r.filter((_, idx) => idx !== i));
 
   const submit = async (e) => {
     e.preventDefault();
     setError(""); setSuccess("");
-    if (!form.name.trim() || !form.email.trim() || !form.password) {
-      setError("Name, Email and Password are required");
-      toast.error("Name, Email and Password are required");
+    // Editing never changes the password, so it is only required when adding.
+    const required = isEdit ? "Name and Email are required" : "Name, Email and Password are required";
+    if (!form.name.trim() || !form.email.trim() || (!isEdit && !form.password)) {
+      setError(required);
+      toast.error(required);
+      return;
+    }
+    const errs = validateOptional(form);
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) {
+      toast.error("Please fix the highlighted fields");
       return;
     }
     const parts = form.name.trim().split(/\s+/);
@@ -102,8 +214,30 @@ export default function AddEmployeePage() {
     const lastName = parts.slice(1).join(" ") || parts[0];
 
     setSaving(true);
-    const savingToast = toast.loading("Saving employee…");
+    const savingToast = toast.loading(isEdit ? "Updating employee…" : "Saving employee…");
     try {
+      if (isEdit) {
+        // PUT semantics (see updateEmployee): a blank string CLEARS a nullable
+        // field, so send the form values as they are — no `|| undefined`.
+        const payload = {
+          firstName, lastName, email: form.email, phone: form.phone, role: form.role,
+          city: form.city, address: form.address, permanentAddress: form.permanentAddress,
+          dateOfJoining: form.joiningDate, employeeCode: form.employeeCode,
+          departmentId: form.departmentId, designationId: form.designationId, reportingToId: form.reportingToId,
+          fatherName: form.fatherName, husbandName: form.husbandName, bloodGroup: form.bloodGroup,
+          rfidNumber: form.rfidNumber, qualification: form.qualification, photo: form.photo,
+          gender: form.gender, dateOfBirth: form.dateOfBirth,
+          aadharNumber: form.aadharNumber, panNumber: form.panNumber,
+          bankAccount: form.bankAccount, ifscCode: form.ifscCode, baseSalary: form.baseSalary,
+          experiences: experiences.filter((x) => x.employer.trim()),
+        };
+        const res = await apiClient.put(`/employees/${employeeId}`, payload);
+        if (!res.data.success) throw new Error(res.data.error || "Failed to update employee");
+        toast.success(`Employee "${form.name.trim()}" updated`, { id: savingToast });
+        navigate("/employee/list");
+        return;
+      }
+
       const payload = {
         firstName, lastName,
         email: form.email, password: form.password, phone: form.phone, role: form.role,
@@ -114,6 +248,15 @@ export default function AddEmployeePage() {
         husbandName: form.husbandName, bloodGroup: form.bloodGroup || undefined,
         rfidNumber: form.rfidNumber, qualification: form.qualification,
         photo: form.photo || undefined,
+        // Blank → undefined: Aadhaar and PAN are UNIQUE columns, so sending ""
+        // would make every second employee without one collide.
+        gender: form.gender || undefined,
+        dateOfBirth: form.dateOfBirth || undefined,
+        aadharNumber: form.aadharNumber || undefined,
+        panNumber: form.panNumber || undefined,
+        bankAccount: form.bankAccount || undefined,
+        ifscCode: form.ifscCode || undefined,
+        baseSalary: form.baseSalary !== "" ? Math.trunc(Number(form.baseSalary)) : undefined,
         experiences: experiences.filter((x) => x.employer.trim()),
       };
       const res = await apiClient.post("/employees", payload);
@@ -122,15 +265,21 @@ export default function AddEmployeePage() {
         setSuccess(`Employee "${firstName} ${lastName}" added (code ${code}).`);
         toast.success(`Employee "${firstName} ${lastName}" added (${code})`, { id: savingToast });
         window.scrollTo({ top: 0, behavior: "smooth" });
-        setForm((f) => ({ ...f, name: "", email: "", phone: "", password: "", employeeCode: "", photo: "" }));
-        setExperiences([{ employer: "", role: "", totalExperience: "" }]);
+        setForm((f) => ({
+          ...f, name: "", email: "", phone: "", password: "", employeeCode: "", photo: "",
+          // Personal / identity fields belong to one person — never carry them over.
+          gender: "", dateOfBirth: "", fatherName: "", husbandName: "", bloodGroup: "", rfidNumber: "",
+          aadharNumber: "", panNumber: "", bankAccount: "", ifscCode: "", baseSalary: "",
+        }));
+        setFieldErrors({});
+        setExperiences([{ ...EMPTY_EXPERIENCE }]);
       } else {
         const msg = res.data.error || "Failed to add employee";
         setError(msg);
         toast.error(msg, { id: savingToast });
       }
     } catch (err) {
-      const msg = err.response?.data?.error || err.message || "Failed to add employee";
+      const msg = err.response?.data?.error || err.message || (isEdit ? "Failed to update employee" : "Failed to add employee");
       setError(msg);
       toast.error(msg, { id: savingToast });
     } finally { setSaving(false); }
@@ -138,7 +287,10 @@ export default function AddEmployeePage() {
 
   const deptOptions = [{ value: "", label: "Select..." }, ...departments.map((d) => ({ value: d.id, label: d.name }))];
   const desigOptions = [{ value: "", label: "Select..." }, ...designations.map((d) => ({ value: d.id, label: d.name }))];
-  const empOptions = [{ value: "", label: "Select..." }, ...employees.map((e) => ({ value: e.id, label: e.user ? `${e.user.firstName} ${e.user.lastName}` : e.employeeCode }))];
+  // An employee can't report to themselves.
+  const empOptions = [{ value: "", label: "Select..." }, ...employees
+    .filter((e) => e.id !== employeeId)
+    .map((e) => ({ value: e.id, label: e.user ? `${e.user.firstName} ${e.user.lastName}` : e.employeeCode }))];
 
   const savePdf = () => {
     const deptName = departments.find((d) => d.id === form.departmentId)?.name || "";
@@ -149,12 +301,17 @@ export default function AddEmployeePage() {
       photo: form.photo,
       sections: [
         { heading: "Basic Details", rows: [
-          ["Name", form.name], ["Email", form.email], ["Phone", form.phone], ["City", form.city],
+          ["Name", form.name], ["Gender", GENDER_LABEL[form.gender] || ""], ["Date of Birth", form.dateOfBirth],
+          ["Email", form.email], ["Phone", form.phone], ["City", form.city],
           ["Joining Date", form.joiningDate], ["Employee Code", form.employeeCode], ["Department", deptName], ["Designation", desigName],
           ["Father's Name", form.fatherName], ["Husband Name", form.husbandName], ["Blood Group", form.bloodGroup],
           ["RFID Card", form.rfidNumber], ["Qualification", form.qualification], ["Access Role", form.role],
         ] },
         { heading: "Address", rows: [["Address", form.address], ["Permanent Address", form.permanentAddress]] },
+        { heading: "Identity & Bank", rows: [
+          ["Aadhaar Number", form.aadharNumber], ["PAN Number", form.panNumber],
+          ["Bank Account", form.bankAccount], ["IFSC Code", form.ifscCode], ["Monthly Salary", form.baseSalary],
+        ] },
         ...(experiences.some((x) => x.employer?.trim()) ? [{
           heading: "Work Experience",
           rows: experiences.filter((x) => x.employer?.trim()).map((x, i) => [
@@ -165,9 +322,21 @@ export default function AddEmployeePage() {
     });
   };
 
+  if (loadingRecord) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Edit Employee" subtitle="Loading staff record…" icon={<UserCog size={18} />} />
+        <Card><div className="p-10 text-center text-sm text-slate-500" role="status">Loading employee…</div></Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <PageHeader title="Add Employee" subtitle="Create a staff record" icon={<UserPlus size={18} />}>
+      <PageHeader
+        title={isEdit ? "Edit Employee" : "Add Employee"}
+        subtitle={isEdit ? "Update this staff record" : "Create a staff record"}
+        icon={isEdit ? <UserCog size={18} /> : <UserPlus size={18} />}>
         <Button size="sm" variant="outline" icon={<FileDown size={14} />} onClick={savePdf}>Save as PDF</Button>
         <Button size="sm" variant="secondary" onClick={() => navigate("/employee/list")}>Employee List</Button>
       </PageHeader>
@@ -218,7 +387,10 @@ export default function AddEmployeePage() {
 
           <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 content-start">
             <Input label="Name *" value={form.name} onChange={set("name")} />
-            <Input label="Phone" value={form.phone} onChange={set("phone")} />
+            <Input label="Phone" type="tel" inputMode="tel" value={form.phone} onChange={set("phone")} />
+            <Select label="Gender" value={form.gender} onChange={set("gender")} options={GENDERS} />
+            <Input label="Date of Birth" type="date" value={form.dateOfBirth} onChange={set("dateOfBirth")}
+              max={new Date().toISOString().slice(0, 10)} error={fieldErrors.dateOfBirth} />
             <Input label="Email *" type="email" value={form.email} onChange={set("email")} />
             <Input label="City" value={form.city} onChange={set("city")} />
             <Textarea label="Address" value={form.address} onChange={set("address")} placeholder="Enter Description" />
@@ -239,6 +411,25 @@ export default function AddEmployeePage() {
             <div className="sm:col-span-2"><Input label="Qualification" value={form.qualification} onChange={set("qualification")} /></div>
             <Select label="Access Role" value={form.role} onChange={set("role")} options={ROLES} />
           </div>
+          </div>
+        </Card>
+
+        <Card title="Identity & Bank Details">
+          <div className="p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4">
+              <Input label="Aadhaar Number" inputMode="numeric" maxLength={12} placeholder="12-digit Aadhaar"
+                value={form.aadharNumber} onChange={set("aadharNumber", digits)} error={fieldErrors.aadharNumber} />
+              <Input label="PAN Number" maxLength={10} placeholder="ABCDE1234F" autoCapitalize="characters"
+                value={form.panNumber} onChange={set("panNumber", upperAlnum)} error={fieldErrors.panNumber} />
+              <Input label="Monthly Salary (₹)" type="number" inputMode="numeric" min={0} step={1}
+                placeholder="Blank = department salary"
+                value={form.baseSalary} onChange={set("baseSalary")} error={fieldErrors.baseSalary} />
+              <Input label="Bank Account Number" inputMode="numeric" maxLength={18} placeholder="Account number"
+                value={form.bankAccount} onChange={set("bankAccount", digits)} error={fieldErrors.bankAccount} />
+              <Input label="IFSC Code" maxLength={11} placeholder="SBIN0001234" autoCapitalize="characters"
+                value={form.ifscCode} onChange={set("ifscCode", upperAlnum)} error={fieldErrors.ifscCode} />
+            </div>
+            <p className="text-[11px] text-slate-400 mt-3">All optional. Salary is the monthly basic pay; allowances and deductions come from the department's salary setup.</p>
           </div>
         </Card>
 
@@ -272,6 +463,7 @@ export default function AddEmployeePage() {
           <div className="p-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="Login Email *" type="email" value={form.email} onChange={set("email")} placeholder="Used to sign in" />
+            {!isEdit && (
             <div className="space-y-1">
               <label className="block text-[14px] font-bold mb-1.5" style={{ color: "var(--erp-text)" }}>Password*</label>
               <div className="relative">
@@ -293,15 +485,20 @@ export default function AddEmployeePage() {
                 </button>
               </div>
             </div>
+            )}
           </div>
-          <p className="text-[11px] text-slate-400 mt-2">The employee signs in with this email and password.</p>
+          <p className="text-[11px] text-slate-400 mt-2">
+            {isEdit
+              ? "The employee signs in with this email. Their password is not changed here."
+              : "The employee signs in with this email and password."}
+          </p>
           </div>
         </Card>
 
         <div className="flex justify-end gap-3">
           <Button type="button" variant="secondary" onClick={() => navigate("/employee/list")}>Cancel</Button>
           <Button type="button" variant="outline" icon={<FileDown size={14} />} onClick={savePdf}>Save as PDF</Button>
-          <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save Employee"}</Button>
+          <Button type="submit" disabled={saving}>{saving ? "Saving…" : isEdit ? "Update Employee" : "Save Employee"}</Button>
         </div>
       </form>
     </div>

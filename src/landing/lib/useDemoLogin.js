@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { loginSuccess } from "../../redux/slices/authSlice";
 import apiClient from "../../services/axios";
+import { getHomePath } from "../../routes/routeConfig";
 
 // Credentials for the public demo tenant (seeded via prisma/seed.ts).
 const DEMO = { email: "admin@school.com", password: "test123" };
@@ -58,7 +59,10 @@ export function useDemoLogin() {
             },
           }),
         );
-        navigate(user.role === "SUPER_ADMIN" ? "/super-admin/dashboard" : "/dashboard");
+        // Land on the first page this user may open — the dashboard for admins,
+        // otherwise the first module their role/designation grants (a staff
+        // member without the "Home" privilege would get 403 on /dashboard).
+        navigate(getHomePath({ role: user.role, permissions: user.permissions ?? null }), { replace: true });
       } else {
         setError(response.data.error || "Demo is unavailable right now.");
       }

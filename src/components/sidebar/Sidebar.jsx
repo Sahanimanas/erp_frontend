@@ -19,7 +19,7 @@ import {
   toggleSidebar, toggleDarkMode,
 } from "../../redux/slices/uiSlice";
 import { selectUserRole, selectUser, selectUserPermissions, logout } from "../../redux/slices/authSlice";
-import { routeConfig, canAccessSection } from "../../routes/routeConfig";
+import { routeConfig, canAccessSection, orderSections } from "../../routes/routeConfig";
 import apiClient from "../../services/axios";
 import * as Icons from "lucide-react";
 import logo from "../../../public/logo.jpeg";
@@ -286,18 +286,9 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
     return canAccessSection(item.key, permissions, userRole);
   });
 
-  // Explicit sidebar ordering: core school modules pinned right under Dashboard,
-  // and the generic/utility modules pushed to the bottom. Anything not listed
-  // keeps its original routeConfig order, placed in between.
-  const HEAD_ORDER = ["dashboard", "student360", "admission", "students", "class-management", "employee", "leave", "salary", "fee-management", "payments", "attendance", "timetable", "exams", "result-management", "certificate", "parents", "library"];
-  const TAIL_ORDER = ["tasks", "house", "inventory", "license"];
-  const weightFor = (item, idx) => {
-    const head = HEAD_ORDER.indexOf(item.key);
-    if (head !== -1) return head;                       // 0..5  → top
-    const tail = TAIL_ORDER.indexOf(item.key);
-    if (tail !== -1) return 10000 + tail;               // bottom, in given order
-    return 1000 + idx;                                  // middle, preserve original order
-  };
+  // Sidebar order (core modules first, utilities last) lives in routeConfig so
+  // getHomePath lands a user on the first item of this same menu.
+
   // A child gated by a privilege section of its own (Dashboard v2) is shown only
   // to users its roles and privilege let in, so the Dashboard flyout never
   // lists a link that ends in 403. A section left with one page that is its own
@@ -306,10 +297,8 @@ export default function Sidebar({ mobileOpen, onMobileClose }) {
     !c.hidden &&
     (!c.section ||
       ((!c.roles?.length || c.roles.includes(userRole)) && canAccessSection(c.section, permissions, userRole)));
-  const visibleNav = filteredNav
-    .map((item, idx) => ({ item, w: weightFor(item, idx) }))
-    .sort((a, b) => a.w - b.w)
-    .map(({ item }) => {
+  const visibleNav = orderSections(filteredNav)
+    .map((item) => {
       if (!item.children) return item;
       const kids = item.children.filter(childVisible);
       if (kids.length === 1 && kids[0].path === item.path) {

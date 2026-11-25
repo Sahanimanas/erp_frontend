@@ -5,14 +5,16 @@
  */
 import { Outlet, Navigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { selectToken } from "../redux/slices/authSlice";
+import { selectToken, selectUser } from "../redux/slices/authSlice";
+import { getHomePath } from "../routes/routeConfig";
 
 export function AuthLayout() {
   const token = useSelector(selectToken);
+  const user = useSelector(selectUser);
 
-  // Already logged in → skip auth pages
+  // Already logged in → skip auth pages, to the first page this user may open
   if (token) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={getHomePath(user)} replace />;
   }
 
   return (
