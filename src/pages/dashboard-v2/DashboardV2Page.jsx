@@ -14,12 +14,13 @@
  */
 import { Suspense, lazy, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import {
   LayoutDashboard, ClipboardCheck, CircleDollarSign, FileText, UserPlus, Receipt, Wallet, UsersRound, Cake,
   MessageSquareText, ArrowLeft, Menu, X, GraduationCap, CalendarDays, School,
 } from "lucide-react";
 import { selectUser } from "../../redux/slices/authSlice";
+import { baseApi } from "../../redux/api/baseApi";
 import { ClassFilterProvider, useClassFilter } from "./_ui";
 import logo from "../../../public/logo.jpeg";
 
@@ -102,6 +103,27 @@ function DashboardV2Shell() {
     setMenuOpen(false);
     document.getElementById("v2-main")?.scrollTo({ top: 0 });
   }, [location.pathname]);
+
+  // The reports only read what other pages write: fees, office accounts,
+  // salary and attendance are saved elsewhere, and none of those saves
+  // invalidates the "Reports" cache. Without this, a fee collected a minute ago
+  // stayed off the dashboard until a full page reload. So refetch whenever a
+  // report is opened and whenever the user comes back to this browser tab.
+  const dispatch = useDispatch();
+  useEffect(() => {
+    dispatch(baseApi.util.invalidateTags(["Reports"]));
+  }, [dispatch, location.pathname]);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") dispatch(baseApi.util.invalidateTags(["Reports"]));
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [dispatch]);
 
   const schoolName = user?.schoolName || "Your school";
   const initials = (user?.name || user?.email || "U").split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
