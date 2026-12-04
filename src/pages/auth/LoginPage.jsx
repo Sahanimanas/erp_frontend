@@ -71,6 +71,7 @@ export default function LoginPage() {
             schoolLogo: user.schoolLogo ?? null,
             schoolWatermark: user.schoolWatermark ?? null,
             schoolUpiQr: user.schoolUpiQr ?? null,
+            schoolStamp: user.schoolStamp ?? null,
             schoolAddress: user.schoolAddress ?? null,
             schoolPhone: user.schoolPhone ?? null,
             schoolEmail: user.schoolEmail ?? null,

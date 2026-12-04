@@ -104,6 +104,12 @@ table.marks tr.band td { background: #fff7ed !important; font-weight: 700; lette
 .sign div { border-top: 1px solid #44403c; padding-top: 1.2mm; font-weight: 700; }
 .sign div small { display: block; font-weight: 400; font-size: 10px; color: #57534e; }
 .sign .date { border-top: 0; font-weight: 400; }
+/* The school's stamp + principal's signature sits over the Principal line, the
+   way an inked stamp is pressed onto paper. Absolutely placed, so the page
+   keeps its height and never spills onto a second sheet. "multiply" lets the
+   white of a photographed stamp vanish into the paper. */
+.sign .pcell { position: relative; }
+.sign .stamp { position: absolute; left: 50%; bottom: calc(100% - 3mm); transform: translateX(-50%) rotate(-4deg); max-width: 36mm; max-height: 22mm; object-fit: contain; mix-blend-mode: multiply; pointer-events: none; }
 `;
 
 function letterhead(school) {
@@ -136,6 +142,8 @@ function cardPage(d) {
     ...saved,
     name: saved.name || own.name, address: saved.address || own.address, phone: saved.phone || own.phone,
     logo: saved.logo || own.logo, watermark: saved.watermark || own.watermark || saved.logo || own.logo,
+    // Cards generated before the stamp existed pick up the school's current one.
+    stamp: saved.stamp || own.stamp,
   };
   const st = d.student || {};
   const subjects = (d.subjects || []).map((s) => ({ ...s, pct: s.percentage ?? pctOf(s.scored, s.total) }));
@@ -224,7 +232,7 @@ function cardPage(d) {
     <div class="date">Date : ${esc(dmy(d.issueDate) || new Date().toLocaleDateString("en-GB"))}</div>
     <div>Exam Controller</div>
     <div>Class Teacher</div>
-    <div>Principal${school.principalName ? `<small>${esc(school.principalName)}</small>` : ""}</div>
+    <div class="pcell">${img(school.stamp) ? `<img class="stamp" src="${img(school.stamp)}" alt="">` : ""}Principal${school.principalName ? `<small>${esc(school.principalName)}</small>` : ""}</div>
     <div>Parent's Signature</div>
   </div>
 </section>`;

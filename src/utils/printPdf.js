@@ -47,9 +47,11 @@ export function getSchool() {
       watermark: u.schoolWatermark || u.schoolLogo || "",
       // UPI payment QR shown on demand bills ("Pay on this QR").
       upiQr: u.schoolUpiQr || "",
+      // Stamp + principal's signature printed on fee receipts and report cards.
+      stamp: u.schoolStamp || "",
     };
   } catch {
-    return { name: "", address: "", phone: "", email: "", logo: "", watermark: "", upiQr: "" };
+    return { name: "", address: "", phone: "", email: "", logo: "", watermark: "", upiQr: "", stamp: "" };
   }
 }
 
@@ -172,14 +174,25 @@ const BILL_CSS = `
   .bill .qr .note { border: 0; padding: 0; font-size: 11.5px; line-height: 1.35; }
   .bill .qr .pay { font-size: 13px; font-weight: 700; }
   .bill .thanks { text-align: right; font-size: 16px; font-weight: 700; margin-top: 8px; }
+  .bill .signoff { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 6px; }
+  .bill .signoff .thanks { text-align: left; margin-top: 0; }
+  .bill .sig { width: 150px; text-align: center; }
+  .bill .sig img { display: block; max-width: 140px; max-height: 84px; margin: 0 auto -8px; object-fit: contain; mix-blend-mode: multiply; transform: rotate(-4deg); }
+  .bill .sig span { display: block; border-top: 1px solid #111827; padding-top: 3px; font-size: 11.5px; font-weight: 700; }
 `;
 
-/** The inner markup of a single bill card (without the outer `.bill` wrapper). */
+/**
+ * The inner markup of a single bill card (without the outer `.bill` wrapper).
+ * `cors` adds crossorigin="anonymous" to the images: only the PDF path needs it
+ * (html2canvas must read the pixels). A print window must not ask for CORS, or
+ * an image from a host that sends no CORS headers (the R2 uploads) fails to load.
+ */
 function billInner({
   billType = "Demand Bill", billNo = "", date = "", month = "", year = "",
   party = {}, rows = [], total = 0, totalLabel = "Grand Total",
   note = "Kindly pay fee before 10th of the Month.", footer = "Thanks",
-}, school) {
+}, school, cors = false) {
+  const co = cors ? ' crossorigin="anonymous"' : "";
   // Father's name sits directly under the student's, where parents look for it
   // when several siblings' bills come home together. Dropped from the layout
   // when absent (metaCol filters empties), so nothing shifts for a record
@@ -198,17 +211,33 @@ function billInner({
       .map(([l, v]) => `<div class="mrow"><span class="mk">${esc(l)}</span><span class="mv">${esc(v)}</span></div>`)
       .join("");
   return `
-    ${(school.watermark || school.logo) ? `<div class="wm"><img src="${esc(school.watermark || school.logo)}" alt="" crossorigin="anonymous" /></div>` : ""}
+    ${(school.watermark || school.logo) ? `<div class="wm"><img src="${esc(school.watermark || school.logo)}" alt=""${co} /></div>` : ""}
     <div class="content">
-      ${billHead(school, ' crossorigin="anonymous"')}
+      ${billHead(school, co)}
       <div class="btype">${esc(billType)}</div>
       <div class="meta"><div>${metaCol(left)}</div><div>${metaCol(right)}</div></div>
       ${billTable(rows, total, totalLabel)}
       ${school.upiQr
-        ? `<div class="qr"><img src="${esc(school.upiQr)}" alt="UPI QR" crossorigin="anonymous" /><div class="qrText">${note ? `<div class="note">Note : ${esc(note)}</div>` : ""}<span class="pay">Pay on this QR</span></div></div>`
+        ? `<div class="qr"><img src="${esc(school.upiQr)}" alt="UPI QR"${co} /><div class="qrText">${note ? `<div class="note">Note : ${esc(note)}</div>` : ""}<span class="pay">Pay on this QR</span></div></div>`
         : note ? `<div class="note">Note : ${esc(note)}</div>` : ""}
-      ${footer ? `<div class="thanks">${esc(footer)}</div>` : ""}
+      ${/receipt/i.test(billType) && school.stamp
+        // A receipt is signed for the money taken; a demand bill only asks for it.
+        ? `<div class="signoff">${footer ? `<div class="thanks">${esc(footer)}</div>` : "<span></span>"}<div class="sig"><img src="${esc(school.stamp)}" alt=""${co} /><span>Authorised Signatory</span></div></div>`
+        : footer ? `<div class="thanks">${esc(footer)}</div>` : ""}
     </div>`;
+}
+
+const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
+
+/**
+ * Uploaded images live on R2, which sends no CORS headers, so html2canvas
+ * cannot read them and they drop out of the WhatsApp PDF. Route them through
+ * the API's image pass-through (GET /public/image), which serves them with
+ * CORS. Inline data URLs are left alone.
+ */
+function viaImageProxy(school) {
+  const wrap = (u) => (/^https?:\/\//i.test(u || "") ? `${API_BASE}/public/image?u=${encodeURIComponent(u)}` : u);
+  return { ...school, logo: wrap(school.logo), watermark: wrap(school.watermark), upiQr: wrap(school.upiQr), stamp: wrap(school.stamp) };
 }
 
 /**
@@ -219,7 +248,7 @@ function billInner({
  * printBill().
  */
 export async function billToPdfBase64(opts = {}) {
-  const school = opts.school || getSchool();
+  const school = viaImageProxy(opts.school || getSchool());
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import("html2canvas"),
     import("jspdf"),
@@ -227,7 +256,7 @@ export async function billToPdfBase64(opts = {}) {
 
   const holder = document.createElement("div");
   holder.style.cssText = "position:fixed;left:-10000px;top:0;width:492px;background:#fff;padding:16px;z-index:-1;";
-  holder.innerHTML = `<style>${BILL_CSS}</style><div class="bill">${billInner(opts, school)}</div>`;
+  holder.innerHTML = `<style>${BILL_CSS}</style><div class="bill">${billInner(opts, school, true)}</div>`;
   document.body.appendChild(holder);
 
   try {
@@ -651,6 +680,7 @@ const RECEIPT_CSS = `
   .words td { font-weight: 700; }
   .foot { margin-top: 12px; display: flex; justify-content: space-between; align-items: flex-end; }
   .sign { text-align: center; border-top: 1px solid #000; padding-top: 3px; width: 160px; }
+  .stampimg { display: block; max-width: 150px; max-height: 90px; margin: 0 auto -8px; object-fit: contain; mix-blend-mode: multiply; transform: rotate(-4deg); }
   @media print { body { padding: 8px 12px; } .noprint { display: none; } @page { margin: 8mm; } }
 `;
 
@@ -669,6 +699,8 @@ export function printFeeReceipt(data = {}) {
     alert("Please allow pop-ups for this site to print the receipt.");
     return false;
   }
+  // The school's stamp + signature: from the receipt payload, else the signed-in school.
+  const stamp = (data.school || {}).stampSignature || getSchool().stamp;
 
   const s = data.school || {};
   const st = data.student || {};
@@ -763,7 +795,10 @@ export function printFeeReceipt(data = {}) {
       &nbsp;&nbsp;&nbsp;&nbsp;
       <b>Received Amount: ${rs(data.receivedAmount)}</b>
     </div>
-    <div class="sign">Signature</div>
+    <div>
+      ${stamp ? `<img class="stampimg" src="${esc(stamp)}" alt="" />` : ""}
+      <div class="sign">Signature</div>
+    </div>
   </div>
 
   <script>window.onload = function () { window.print(); };<\/script>

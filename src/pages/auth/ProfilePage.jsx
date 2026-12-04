@@ -10,6 +10,7 @@ import { PageHeader, Card, Avatar, Badge, Button, Modal, Input } from "../../com
 import { UserCog, Pencil, Building2, Camera, X } from "lucide-react";
 import apiClient from "../../services/axios";
 import { uploadImageFile } from "../../services/upload";
+import { cleanStampImage } from "../../utils/stampImage";
 
 const EDIT_ROLES = ["SCHOOL_ADMIN", "PRINCIPAL"];
 
@@ -21,10 +22,11 @@ export default function ProfilePage() {
 
   // School edit modal
   const [editOpen, setEditOpen] = useState(false);
-  const [schoolForm, setSchoolForm] = useState({ name: "", logo: "", watermark: "", upiQr: "", address: "", phone: "" });
+  const [schoolForm, setSchoolForm] = useState({ name: "", logo: "", watermark: "", upiQr: "", stampSignature: "", address: "", phone: "" });
   const [uploading, setUploading] = useState(false);
   const [uploadingWm, setUploadingWm] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
+  const [uploadingSt, setUploadingSt] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = async () => {
@@ -64,6 +66,7 @@ export default function ProfilePage() {
       logo: school?.logo || "",
       watermark: school?.watermark || "",
       upiQr: school?.upiQr || "",
+      stampSignature: school?.stampSignature || "",
       address: school?.address || "",
       phone: school?.phone || "",
     });
@@ -115,6 +118,23 @@ export default function ProfilePage() {
     }
   };
 
+  const onStamp = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingSt(true);
+    try {
+      // Paper → transparent and margins cropped, so only the ink prints.
+      const clean = await cleanStampImage(file).catch(() => file);
+      const url = await uploadImageFile(clean, "schools");
+      setSchoolForm((f) => ({ ...f, stampSignature: url }));
+    } catch (err) {
+      toast.error(err?.response?.data?.error || err.message || "Stamp upload failed");
+    } finally {
+      setUploadingSt(false);
+    }
+  };
+
   const saveSchool = async () => {
     if (!schoolForm.name.trim()) { toast.error("School name is required"); return; }
     setSaving(true);
@@ -124,6 +144,7 @@ export default function ProfilePage() {
         logo: schoolForm.logo || null,
         watermark: schoolForm.watermark || null,
         upiQr: schoolForm.upiQr || null,
+        stampSignature: schoolForm.stampSignature || null,
         address: schoolForm.address || null,
         phone: schoolForm.phone || null,
       });
@@ -142,6 +163,8 @@ export default function ProfilePage() {
               schoolLogo: d.logo ?? auth.user.schoolLogo,
               schoolWatermark: d.watermark ?? auth.user.schoolWatermark,
               schoolUpiQr: d.upiQr ?? auth.user.schoolUpiQr,
+              // A removed stamp comes back as null and must disappear from prints too.
+              schoolStamp: "stampSignature" in d ? d.stampSignature : auth.user.schoolStamp,
               schoolAddress: d.address ?? auth.user.schoolAddress,
               schoolPhone: d.phone ?? auth.user.schoolPhone,
             };
@@ -196,6 +219,12 @@ export default function ProfilePage() {
                 <div className="hidden sm:flex flex-col items-center gap-1 mr-2">
                   <img src={school.watermark} alt="Watermark" className="w-12 h-12 rounded-lg object-contain border border-slate-200 bg-white opacity-70" />
                   <span className="text-[9px] text-slate-400 uppercase tracking-wide">Watermark</span>
+                </div>
+              )}
+              {school?.stampSignature && (
+                <div className="hidden sm:flex flex-col items-center gap-1 mr-2">
+                  <img src={school.stampSignature} alt="Stamp & signature" className="w-12 h-12 rounded-lg object-contain border border-slate-200 bg-white" />
+                  <span className="text-[9px] text-slate-400 uppercase tracking-wide">Stamp</span>
                 </div>
               )}
               {canEditSchool && (
@@ -307,6 +336,33 @@ export default function ProfilePage() {
                 <input type="file" accept="image/*" onChange={onUpiQr} disabled={uploadingQr} className="hidden" />
               </label>
               <p className="text-[11px] text-slate-400 mt-2">Your UPI payment QR. Printed on demand bills as "Pay on this QR". When set, demand bills print 4 per page to fit it.</p>
+            </div>
+          </div>
+
+          {/* Stamp + principal's signature — printed above the signature line on receipts and report cards */}
+          <div className="flex items-center gap-4">
+            <div className="relative w-24 h-24 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center shrink-0">
+              {schoolForm.stampSignature ? (
+                <>
+                  <img src={schoolForm.stampSignature} alt="Stamp & signature" className="w-full h-full object-contain bg-white" />
+                  <button type="button" onClick={() => setSchoolForm((f) => ({ ...f, stampSignature: "" }))}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-white/90 text-slate-600 shadow hover:bg-white">
+                    <X size={12} />
+                  </button>
+                </>
+              ) : (
+                <div className="flex flex-col items-center gap-1 text-slate-400">
+                  <Camera size={22} />
+                  <span className="text-[9px] text-center leading-3">{uploadingSt ? "Uploading…" : "No stamp"}</span>
+                </div>
+              )}
+            </div>
+            <div>
+              <label className={`inline-flex items-center gap-1.5 text-[12px] font-medium px-3 py-1.5 rounded-lg cursor-pointer ${uploadingSt ? "bg-slate-100 text-slate-400 cursor-wait" : "bg-violet-600 text-white hover:bg-violet-700"}`}>
+                <Camera size={13} /> {uploadingSt ? "Uploading…" : "Upload Stamp & Signature"}
+                <input type="file" accept="image/*" onChange={onStamp} disabled={uploadingSt} className="hidden" />
+              </label>
+              <p className="text-[11px] text-slate-400 mt-2">The school stamp with the principal's signature. Printed on fee receipts and report cards. Just take a photo: the paper behind it is removed automatically.</p>
             </div>
           </div>
 
