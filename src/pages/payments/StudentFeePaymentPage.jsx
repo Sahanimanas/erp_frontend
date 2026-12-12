@@ -18,9 +18,9 @@ import {
   useDeleteInstallmentPaymentMutation, useRevertReceiptMutation,
   useLazyGetReceiptDetailQuery,
 } from "../../redux/api/paymentsApi";
-import { printBill, printBills, billToPdfBase64, printFeeReceipt } from "../../utils/printPdf";
+import { printBill, printBills, printFeeReceipt } from "../../utils/printPdf";
+import { sendBillOnWhatsApp } from "../../utils/whatsappBill";
 import { allocate } from "../../utils/feeAllocation";
-import apiClient from "../../services/axios";
 
 const MONTHLY_LIKE = ["Monthly", "Quarterly"];
 const FINANCE_ACCOUNTS = ["Cash", "SBI Bank", "Paytm/PayPhone", "Primary Account", "All UPI", "Cheque"];
@@ -121,12 +121,9 @@ export default function StudentFeePaymentPage() {
   const sendReceiptPdf = async (rc) => {
     const phone = normalizePhone(rc?.student?.phone || st?.phone);
     if (!phone) throw new Error("This student has no phone number");
-    await apiClient.post("/whatsapp/send-media", {
+    await sendBillOnWhatsApp(receiptBillArgs(rc), {
       to: phone,
-      mediaType: "document",
-      data: await billToPdfBase64(receiptBillArgs(rc)),
       filename: `${rc.receiptNo || "receipt"}.pdf`,
-      mimetype: "application/pdf",
       caption: `Fee receipt ${rc.receiptNo || ""} for ${rc.student?.name || st?.name || ""} — Paid ${money(rc.total)}`,
     });
   };

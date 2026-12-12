@@ -14,8 +14,8 @@ import { useGetClassesQuery, useGetAcademicYearsQuery } from "../../redux/api/at
 import { useGetStudentsQuery } from "../../redux/api/studentsApi";
 import { useLazyGetMonthlyDuesQuery } from "../../redux/api/paymentsApi";
 import { academicMonths } from "../fee-management/_feeShared";
-import { printBills, billToPdfBase64 } from "../../utils/printPdf";
-import apiClient from "../../services/axios";
+import { printBills } from "../../utils/printPdf";
+import { sendBillOnWhatsApp } from "../../utils/whatsappBill";
 
 const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
@@ -131,12 +131,11 @@ export default function DemandReceiptPage() {
     // Render the SAME bill layout used for the on-screen download, so the
     // WhatsApp copy is identical to what the office prints (not a plain fallback).
     // `bulk` paces a whole class ≈1 min apart on the server to dodge rate limits.
-    await apiClient.post("/whatsapp/send-media", {
+    // The PDF is uploaded once and sent by mediaId, so a queued bulk bill sits on
+    // the server's disk, not in its memory.
+    await sendBillOnWhatsApp(bill, {
       to,
-      mediaType: "document",
-      data: await billToPdfBase64(bill),
       filename: `${bill.billNo || "demand-bill"}.pdf`,
-      mimetype: "application/pdf",
       caption: `Demand bill for ${bill.party.name} - Total Due ${pdfMoney(bill.total)}`,
       bulk,
     });

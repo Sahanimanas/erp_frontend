@@ -129,7 +129,7 @@ function billTable(rows, total, totalLabel) {
 
 // ── Shared single-bill markup ────────────────────────────────────────────────
 // The demand-bill / receipt look lives in ONE place so that the on-screen
-// download (printBill → browser print) and the WhatsApp PDF (billToPdfBase64 →
+// download (printBill → browser print) and the WhatsApp PDF (billToPdfBlob →
 // html2canvas) are pixel-identical. Both render the exact same HTML + CSS.
 const BILL_CSS = `
   * { box-sizing: border-box; }
@@ -212,13 +212,12 @@ function billInner({
 }
 
 /**
- * Render a demand bill / fee receipt to a PDF and return its base64 (no data:
- * prefix) — ready to POST to `/whatsapp/send-media` as a document. Uses the SAME
- * markup as the on-screen download (printBill), so the WhatsApp copy is
- * pixel-identical to what the office prints. Accepts the exact same options as
- * printBill().
+ * Render a demand bill / fee receipt to a PDF Blob — ready to upload to
+ * `/whatsapp/media` (see utils/whatsappBill.js). Uses the SAME markup as the
+ * on-screen download (printBill), so the WhatsApp copy matches what the office
+ * prints. Accepts the exact same options as printBill().
  */
-export async function billToPdfBase64(opts = {}) {
+export async function billToPdfBlob(opts = {}) {
   const school = opts.school || getSchool();
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import("html2canvas"),
@@ -236,10 +235,12 @@ export async function billToPdfBase64(opts = {}) {
     const imgs = [...holder.querySelectorAll("img")];
     await Promise.all(imgs.map((img) => (img.complete ? Promise.resolve() : new Promise((res) => { img.onload = res; img.onerror = res; }))));
 
+    // scale 1.5 / JPEG 0.85 keeps text and the UPI QR sharp in print while
+    // roughly halving the file versus 2 / 0.95.
     const canvas = await html2canvas(holder.querySelector(".bill"), {
-      scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false,
+      scale: 1.5, backgroundColor: "#ffffff", useCORS: true, logging: false,
     });
-    const imgData = canvas.toDataURL("image/jpeg", 0.95);
+    const imgData = canvas.toDataURL("image/jpeg", 0.85);
 
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
     const pageW = pdf.internal.pageSize.getWidth();
@@ -251,7 +252,7 @@ export async function billToPdfBase64(opts = {}) {
     if (h > maxH) { h = maxH; w = (canvas.width / canvas.height) * h; }
     pdf.addImage(imgData, "JPEG", (pageW - w) / 2, margin, w, h);
 
-    return pdf.output("datauristring").split(",")[1];
+    return pdf.output("blob");
   } finally {
     document.body.removeChild(holder);
   }

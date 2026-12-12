@@ -16,9 +16,9 @@ import { Wallet, User, FileDown, MessageCircle } from "lucide-react";
 import { useGetStudentsQuery } from "../../redux/api/studentsApi";
 import { useGetClassesQuery } from "../../redux/api/attendanceApi";
 import { useGetLedgerQuery, useGetInstallmentsQuery, useCollectPaymentMutation } from "../../redux/api/paymentsApi";
-import { printBill, billToPdfBase64 } from "../../utils/printPdf";
+import { printBill } from "../../utils/printPdf";
+import { sendBillOnWhatsApp } from "../../utils/whatsappBill";
 import { allocate } from "../../utils/feeAllocation";
-import apiClient from "../../services/axios";
 
 const FINANCE_ACCOUNTS = ["Cash", "SBI Bank", "Paytm/PayPhone", "Primary Account", "All UPI", "Cheque"];
 const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
@@ -68,12 +68,9 @@ export default function QuickCollectPage() {
     if (!phone) { toast.error("This student has no phone number"); return; }
     setSendingWa(true);
     try {
-      await apiClient.post("/whatsapp/send-media", {
+      await sendBillOnWhatsApp(receiptBillArgs(rc), {
         to: phone,
-        mediaType: "document",
-        data: await billToPdfBase64(receiptBillArgs(rc)),
         filename: `${rc.receiptNo || "receipt"}.pdf`,
-        mimetype: "application/pdf",
         caption: `Fee receipt ${rc.receiptNo || ""} for ${rc.student?.name || st?.name || ""} — Paid ${money(rc.total)}`,
       });
       toast.success("Receipt PDF sent on WhatsApp");
